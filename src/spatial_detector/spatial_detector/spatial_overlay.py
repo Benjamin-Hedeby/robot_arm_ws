@@ -124,8 +124,9 @@ class SpatialOverlay(Node):
         else:
             counts = {}
             for det in self.detections:
-                cid = int(det.results[0].hypothesis.class_id)
-                label = LABELS[cid] if 0 <= cid < len(LABELS) else str(cid)
+                cid = det.results[0].hypothesis.class_id
+                # yolo_detector sends the name 'weed' rather than a species index; int() would crash.
+                label = LABELS[int(cid)] if cid.isdigit() and int(cid) < len(LABELS) else cid
                 counts[label] = counts.get(label, 0) + 1
             y0 = 30
             for label, c in counts.items():

@@ -15,10 +15,17 @@ with a leading slash, so a namespace push on these Node actions would NOT
 reach them -- explicit remappings are the only thing that works.
 
 detector:=hsv (default) runs the host-side HSV colour filter; detector:=yolo
-runs the OAK's on-device network instead. They are interchangeable because both
+runs the weed network (YOLO11n, 832 px) on this PC with OpenVINO
+(spatial_detector's yolo_detector). They are interchangeable because both
 chains end at /arm/weed_location_cam_frame, which is all the task controller
-reads -- it cannot tell which one is feeding it. Switching to yolo also needs
-i_nn_type back to 'spatial' in camera_yolo8s.yaml, since 'none' builds no NN.
+reads -- it cannot tell which one is feeding it. The camera itself runs no
+network in either case (i_nn_type 'none' in camera_yolo8s.yaml): YOLO11 at 832
+doesn't fit the OAK's chip, and at 640 it ran at only ~1.5 detections/s.
+yolo_detector publishes the same /oak_arm/nn/spatial_detections the on-camera
+network did, so the republisher and the overlay nodes are unchanged.
+
+yolo_detector needs ultralytics + openvino, which are installed in
+kridtbot_ws's venv, not the system python; yolo_python points at it.
 
 fake_hardware:=true replaces the camera stack with robot_arm_control's
 fake_arm (which also stands in for the Pi), so the task controller can be
@@ -28,6 +35,8 @@ on the same ROS domain: both would publish /arm/joint_states.
 Nothing moves until a cycle is requested:
   ros2 action send_goal /arm/remove_weed robot_arm_interfaces/action/RemoveWeed "{}" --feedback
 """
+
+import os
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
@@ -105,6 +114,22 @@ def generate_launch_description():
     ]
 
     # ================== Vision ==================
+    # Host-side YOLO: reads rgb/image_rect + stereo/image_raw, writes nn/spatial_detections.
+    # 'prefix' runs the installed entry-point script with the venv's interpreter.
+    start_yolo_detector_cmd = Node(
+        package='spatial_detector',
+        executable='yolo_detector',
+        name='yolo_detector',
+        output='screen',
+        prefix=LaunchConfiguration('yolo_python'),
+        parameters=[{
+            'model_path': PathJoinSubstitution([pkg_share, 'models', 'weeds_yolo11n_832_openvino_model']),
+            'imgsz': 832,
+        }],
+        remappings=oak_remaps + [('/oak/nn/image_annotated', '/oak_arm/nn/image_annotated')],
+        condition=detector_is('yolo'),
+    )
+
     start_detection_republisher_cmd = Node(
         package='robot_arm_control',
         executable='detections_republish',
@@ -126,7 +151,7 @@ def generate_launch_description():
         name='spatial_overlay',
         output='screen',
         remappings=oak_remaps,
-        # Both read /oak/nn/spatial_detections, which does not exist without the NN.
+        # Both read /oak/nn/spatial_detections, which only yolo_detector publishes.
         condition=detector_is('yolo'),
     )
 
@@ -136,7 +161,7 @@ def generate_launch_description():
         name='spatial_visualizer',
         output='screen',
         remappings=oak_remaps,
-        # Both read /oak/nn/spatial_detections, which does not exist without the NN.
+        # Both read /oak/nn/spatial_detections, which only yolo_detector publishes.
         condition=detector_is('yolo'),
     )
 
@@ -225,7 +250,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'detector', default_value='hsv', choices=['hsv', 'yolo'],
             description="Which perception chain feeds /arm/weed_location_cam_frame"),
+        DeclareLaunchArgument(
+            'yolo_python', default_value=os.path.expanduser('~/kridtbot_ws/.venv/bin/python'),
+            description='Python interpreter with ultralytics + openvino, for detector:=yolo'),
         start_camera_cmd,
+        start_yolo_detector_cmd,
         start_detection_republisher_cmd,
         start_overlay_cmd,
         start_visualizer_cmd,

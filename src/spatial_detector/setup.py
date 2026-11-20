@@ -23,6 +23,8 @@ setup(
         'console_scripts': [
             'spatial_overlay = spatial_detector.spatial_overlay:main',
             'spatial_visualizer = spatial_detector.spatial_visualizer_node:main',
+            'yolo_detector = spatial_detector.yolo_detector:main',
+            'image_stream = spatial_detector.image_stream:main',
         ],
     },
 )

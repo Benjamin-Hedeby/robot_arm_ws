@@ -31,7 +31,7 @@ set(BLOB_PATH "${CMAKE_INSTALL_PREFIX}/share/${PROJECT_NAME}/params/yolo8s_openv
 configure_file(params/yolo8s.json.in ${CMAKE_CURRENT_BINARY_DIR}/yolo8s.json @ONLY)
 
 # Install the 3D meshes (the .in template is excluded -- only the filled-in copy below ships)
-install(DIRECTORY assets launch params
+install(DIRECTORY assets launch params models
   DESTINATION share/${PROJECT_NAME}
   PATTERN "*.in" EXCLUDE
 )

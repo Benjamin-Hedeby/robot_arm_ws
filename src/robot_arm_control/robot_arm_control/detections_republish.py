@@ -11,6 +11,11 @@ class DetectionsRepublishNode(Node):
         
         # --- CONFIGURATION ---
         self.score_limit = 0.5
+        # Same as detections_republish_orange (the HSV chain), so both detectors hand the task
+        # controller the same geometry: x/y from the camera, z from the arm's ToF sensor minus this
+        # offset, and points too far off-centre rejected as outliers.
+        self.tof_offset = 0.019   # [m]
+        self.max_abs_xy = 0.3     # [m]
         
         # --- STATE VARIABLES ---
         self.latest_tof_z = None
@@ -92,7 +97,13 @@ class DetectionsRepublishNode(Node):
         # --- VALID SAMPLE FOUND! ---
         x_val = target_det.results[0].pose.pose.position.x
         y_val = target_det.results[0].pose.pose.position.y
-        z_val = float(self.latest_tof_z)
+        if abs(x_val) > self.max_abs_xy or abs(y_val) > self.max_abs_xy:
+            self.get_logger().warn(
+                f'Ignored outlier! X: {x_val:.2f}m, Y: {y_val:.2f}m is outside limits.',
+                throttle_duration_sec=1.0)
+            return
+        # z always from the ToF, never the camera's depth (as in the HSV chain)
+        z_val = float(self.latest_tof_z) - self.tof_offset
 
         self.measurement_buffer.append((x_val, y_val, z_val))
         

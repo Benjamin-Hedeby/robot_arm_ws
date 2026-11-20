@@ -6,9 +6,8 @@
       # i_enable_nn: true
       i_mx_id: "19443010B186F81200" # Pin this driver to the ARM's OAK-D by serial
       i_pipeline_type: RGBD
-      # none = no on-device NN. The HSV detector runs on the host off the RGB
-      # + stereo streams, which RGBD still provides. Set back to 'spatial'
-      # to use the YOLO chain.
+      # none = no on-device NN. Both detectors (HSV, and YOLO via yolo_detector)
+      # run on the host off the RGB + stereo streams, which RGBD still provides.
       i_nn_type: none
       i_enable_imu: true
       i_publish_tf_from_calibration: false
@@ -23,7 +22,7 @@
       i_publish_topic: true
       i_fps: 20.0                     # 20 FPS is plenty for WiFi & YOLO
       i_resolution: 1080P             # Good balance of quality/speed
-      i_preview_width: 640             # MUST match your YOLO blob size (usually 640)
+      i_preview_width: 640             # Only used by an on-camera NN (see nn below)
       i_preview_height: 640
 
     stereo:
@@ -32,20 +31,24 @@
       i_subpixel: true                # Better accuracy
       i_depth_filter_size: 5          # Smooths out noise
 
-    nn:
-      # The blob itself is NOT configurable from here -- depthai_ros_driver has no
-      # blob-path parameter, and an undeclared one is dropped without a warning.
-      # NNParamHandler::getModelPath builds the path from the json's "model" block
-      # alone, so the blob lives in yolo8s.json.in (filled in at build time).
-      i_nn_config_path: "$(find-pkg-share robot_arm_description)/params/yolo8s.json"
-      i_num_shaves: 5             
-      i_disable_resize: true
+    # The weed network now runs on the host (spatial_detector's yolo_detector), not on the camera, so
+    # this NN block is commented out to make sure the camera can never run a second copy of it. To go
+    # back to on-camera inference: uncomment it and set i_nn_type to 'spatial' above.
+    # nn:
+    #   # The blob itself is NOT configurable from here -- depthai_ros_driver has no
+    #   # blob-path parameter, and an undeclared one is dropped without a warning.
+    #   # NNParamHandler::getModelPath builds the path from the json's "model" block
+    #   # alone, so the blob lives in yolo8s.json.in (filled in at build time).
+    #   # i_nn_config_path: the find-pkg-share substitution of robot_arm_description, + /params/yolo8s.json
+    #   # (written out in words: a substitution is evaluated even inside a comment)
+    #   i_num_shaves: 5             
+    #   i_disable_resize: true
 
-      spatial_network_configuration:
-         i_bb_scale_factor: 0.5         # Measure depth in the center 50% of the box
-         i_depth_threshold_lower: 100   # Ignore things closer than 10cm
-         i_depth_threshold_upper: 10000 # Ignore things further than 10m
-         i_calc_algo: "MEDIAN"
+    #   spatial_network_configuration:
+    #      i_bb_scale_factor: 0.5         # Measure depth in the center 50% of the box
+    #      i_depth_threshold_lower: 100   # Ignore things closer than 10cm
+    #      i_depth_threshold_upper: 10000 # Ignore things further than 10m
+    #      i_calc_algo: "MEDIAN"
     
     imu:
       i_acc_freq: 400          # Accelerometer Hz (400 is standard)
