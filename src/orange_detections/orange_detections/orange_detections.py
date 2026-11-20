@@ -12,6 +12,16 @@ class OrangeTrackerNode(Node):
         super().__init__('orange_tracker_node')
         self.bridge = CvBridge()
 
+        # Green range (OpenCV HSV: hue 0-179, sat/val 0-255). Measured on the arm camera over small weeds
+        # indoors (2026-11-20): leaves hue 27-44, saturation 126-255, but dark, value 25-96 (median 63).
+        # The old fixed range (35-85 / 100 / 100) caught 0% of them. Same values as kridtbot's
+        # green_spotter, so the mission's "green here" trigger and this detector agree.
+        self.lower_green = np.array([self.declare_parameter('hue_low', 30).value,
+                                     self.declare_parameter('sat_min', 50).value,
+                                     self.declare_parameter('val_min', 40).value])
+        self.upper_green = np.array([self.declare_parameter('hue_high', 85).value, 255, 255])
+        self.min_area = self.declare_parameter('min_area', 200).value   # [px] smallest blob that counts
+
         # 1. Store the latest depth image and camera matrix
         self.latest_depth_img = None
         self.fx = None
@@ -20,9 +30,11 @@ class OrangeTrackerNode(Node):
         self.cy = None
 
         # 2. Setup Subscribers
-        self.depth_sub = self.create_subscription(Image, '/oak/stereo/image_raw', self.depth_callback, 10)
+        # Depth 1 (reliable, the default): only the newest frame matters, and a 10-deep queue would let
+        # a slow moment build up seconds of stale frames.
+        self.depth_sub = self.create_subscription(Image, '/oak/stereo/image_raw', self.depth_callback, 1)
         self.info_sub = self.create_subscription(CameraInfo, '/oak/rgb/camera_info', self.info_callback, 10)
-        self.rgb_sub = self.create_subscription(Image, '/oak/rgb/image_rect', self.rgb_callback, 10)
+        self.rgb_sub = self.create_subscription(Image, '/oak/rgb/image_rect', self.rgb_callback, 1)
 
         # 3. Setup Publishers
         self.target_pub = self.create_publisher(PointStamped, '/orange_target_3d', 10) # <-- FIXED: PointStamped
@@ -54,9 +66,8 @@ class OrangeTrackerNode(Node):
 
         # --- THE HSV COLOR FILTER ---
         hsv_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        lower_orange = np.array([35, 100, 100])  #np.array([5, 120, 100]) 
-        upper_orange = np.array([85, 255, 255])  #np.array([25, 255, 255])
-        orange_mask = cv2.inRange(hsv_frame, lower_orange, upper_orange)
+        # (Named 'orange' from when this tracked an orange test target; it filters green now.)
+        orange_mask = cv2.inRange(hsv_frame, self.lower_green, self.upper_green)
 
         # Clean up the mask (removes noise)
         kernel = np.ones((5, 5), np.uint8)
@@ -71,7 +82,7 @@ class OrangeTrackerNode(Node):
 
         # Filter out tiny noise contours
         for cnt in contours:
-            if cv2.contourArea(cnt) > 200: 
+            if cv2.contourArea(cnt) > self.min_area:
                 valid_contours.append(cnt)
 
         # Process the largest valid target
@@ -90,8 +101,17 @@ class OrangeTrackerNode(Node):
             target_found = True
 
             # --- 3D MATH & MARKERS ---
-            depth_mm = self.latest_depth_img[pixel_y, pixel_x]
-            if depth_mm > 0: 
+            # Median depth over the middle half of the box, not the single centre pixel: a plant's
+            # centre pixel often has no stereo depth (thin leaves, soil gaps), and then the
+            # detection was silently lost. Same rule as the YOLO node (and the old on-camera NN).
+            # Depth is aligned to RGB; scale in case the two sizes ever differ.
+            depth = self.latest_depth_img
+            sx, sy = depth.shape[1] / frame.shape[1], depth.shape[0] / frame.shape[0]
+            roi = depth[int((y + h / 4) * sy):int((y + 3 * h / 4) * sy) + 1,
+                        int((x + w / 4) * sx):int((x + 3 * w / 4) * sx) + 1]
+            valid = roi[(roi >= 100) & (roi <= 10000)]
+            depth_mm = float(np.median(valid)) if valid.size else 0.0
+            if depth_mm > 0:
                 z_meters = depth_mm / 1000.0
                 x_meters = (pixel_x - self.cx) * z_meters / self.fx
                 y_meters = (pixel_y - self.cy) * z_meters / self.fy
