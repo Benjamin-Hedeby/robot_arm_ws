@@ -53,3 +53,5 @@ qtcreator-*
 CATKIN_IGNORE
 
 .DS_Store
+# Onshape API keys for the URDF export (onshape-to-robot); never commit
+.env
